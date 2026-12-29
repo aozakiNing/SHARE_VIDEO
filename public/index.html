@@ -1,29 +1,152 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1225">
 <title>同幕 · 私人放映厅</title>
-<style>
-*{box-sizing:border-box}body{margin:0;color:#eef0f9;background:radial-gradient(ellipse at 10% 0%,#20243e,transparent 60%),#0c0f17;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;min-height:100vh}main{max-width:1180px;margin:auto;padding:28px 5vw}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:42px}b{font-size:21px;letter-spacing:2px}b:before{content:'▶';display:inline-block;color:#a7f5d6;margin-right:10px}small,label,p,#stats{color:#aab4ca}section,aside{background:#181d2b;border:1px solid #303749;border-radius:20px;padding:24px;min-width:0}form{display:grid;gap:17px}#entry{max-width:470px;margin:8vh auto}h1,h2,p{margin:0 0 14px}input,button,select,.button{background:#242b3e;color:inherit;padding:11px 15px;border-radius:10px;border:1px solid #394155;min-width:0;font:inherit}input,select{width:100%;margin-top:5px;background:#101420}button,.button{cursor:pointer}button:hover,.button:hover{border-color:#a7f5d6}button.primary,.primary{background:#a7f5d6;color:#102722;font-weight:650}#room{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:18px}video{width:100%;aspect-ratio:16/9;background:#06080d;border-radius:12px;margin:12px 0}#note{color:#ffd999;overflow-wrap:anywhere}#users div{padding:12px 0;border-bottom:1px solid #303749;overflow-wrap:anywhere}#title{overflow-wrap:anywhere}#stats{font:13px/2 monospace;margin-top:16px}[hidden]{display:none!important}@media(max-width:800px){#room{grid-template-columns:1fr}section,aside{padding:16px}header{margin-bottom:20px}#entry{margin-top:3vh}}
-</style>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a4 4 0 0 1 0 8m2 3q4 1 4 5"/></symbol>
+  <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/><path d="M2 7h3m6 0h11M2 17h11m6 0h3"/></symbol>
+  <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 2.83q-1 .3-1 2M12 17h.01"/></symbol>
+  <symbol id="forward" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 8h18M2 16h18"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M10 8l5 3-5 3Z"/></symbol>
+  <symbol id="nodes" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10 8 6 15M14 8l4 7M8 18h8"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M3.5 6 12 2l8.5 4v5q0 7-8.5 11Q3.5 18 3.5 11ZM8 12l3 3 5-6"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m10 13 4-4m-5 6 6-6m-6 0 4-4a4.3 4.3 0 0 1 6 6l-3 3m-1 1-4 4a4.3 4.3 0 0 1-6-6l3-3"/></symbol>
+  <symbol id="chatIcon" viewBox="0 0 24 24"><path d="M21 11a9 9 0 0 1-12 9l-6 1 1-5a9 9 0 1 1 17-5ZM8 11h.1m3.9 0h.1m3.9 0h.1"/></symbol>
+  <symbol id="sendIcon" viewBox="0 0 24 24"><path d="M3 11 21 3l-7 18-3-7ZM11 14 21 3"/></symbol>
+</svg>
 <main>
-<header><b>同幕</b><small id="status">私人放映厅 · P2P</small></header>
-<p id="note" role="status"></p>
-<section id="entry">
-<h1>一起看场电影</h1><p>本地视频由观众之间直接传输。请只邀请信任的人，参与者可能看到彼此的网络地址并保存视频。</p>
-<form id="join">
-<label>信令服务器<input id="server" required placeholder="wss://example.org/ws"></label>
-<label>你的昵称<input id="name" required maxlength="32" placeholder="输入昵称"></label>
-<label>房间码<input id="key" pattern="[a-f0-9]{32}" placeholder="留空创建新房间"></label>
-<button class="primary" id="connect">进入放映厅</button>
-</form></section>
+<header>
+  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="10" width="28" height="26" rx="8" fill="#ff966e"/><rect x="9" y="4" width="30" height="26" rx="8" fill="#ff645e"/><path fill="white" d="M20 10.8q0-1.1 1-.5l10 6q1 .7 0 1.4l-10 6q-1 .6-1-.5Z"/></svg>同幕<span>Share Video</span></div>
+  <nav>
+    <button class="plain" id="help"><svg><use href="#question"/></svg>使用指南</button>
+    <button class="plain" id="settings" aria-label="设置"><svg><use href="#tune"/></svg><span>设置</span></button>
+    <button id="leave" hidden>退出房间</button>
+  </nav>
+</header>
+<div id="entry">
+  <div class="hero">
+    <h1>一起看场电影<span>。</span></h1>
+    <p>隔着屏幕，也能一起按下播放键。</p>
+    <ul>
+      <li><svg><use href="#people"/></svg>多人同看</li>
+      <li><svg><use href="#screen"/></svg>多端同步</li>
+      <li><svg><use href="#nodes"/></svg>P2P 互传</li>
+    </ul>
+  </div>
+  <section class="panel card">
+    <div class="tabs">
+      <button id="createTab" aria-pressed="true">创建房间</button>
+      <button id="joinTab" aria-pressed="false">加入房间</button>
+    </div>
+    <form id="join">
+      <label>你的昵称<span class="field"><svg><use href="#person"/></svg><input id="name" required maxlength="32" autocomplete="nickname" placeholder="输入昵称"></span></label>
+      <label id="keyField" hidden>房间码或邀请链接<span class="field"><svg><use href="#code"/></svg><input id="key" autocomplete="off" autocapitalize="none" placeholder="粘贴房间码或邀请链接"></span></label>
+      <button class="primary" id="connect"><span id="action">创建放映厅</span><svg><use href="#forward"/></svg></button>
+    </form>
+    <p class="hint"><svg><use href="#shield"/></svg>仅邀请信任的好友。P2P 互传可能暴露网络地址，参与者也能保存视频。</p>
+  </section>
+</div>
 <div id="room" hidden>
-<section>
-<div class="row"><strong id="title">等待放映</strong><button id="copy">复制邀请链接</button></div>
-<video playsinline controls></video>
-<div id="start" hidden><label class="button primary">选择本地视频<input id="file" type="file" accept=".mp4,.webm" hidden></label>
-<form id="remote" style="margin-top:24px"><input type="url" id="url" required pattern="https://.+" placeholder="或输入 HTTPS 视频直链"><button>播放直链</button></form></div>
-<div class="row"><div id="controls" hidden><button id="toggle">暂停</button> <button id="stop">结束放映</button></div><button id="retry" hidden>重新加载</button></div>
-<div id="stats"></div></section>
-<aside><h2>在场观众</h2><div id="users"></div><br>
-<label id="grant" hidden>允许拖动进度<select id="delegate"></select></label>
-<p id="role"></p><button id="leave">退出房间</button></aside>
-</div></main><script type="module" src="/app.js"></script></html>
+  <div class="stage">
+    <div class="row"><h2 id="title"></h2><button id="copy"><svg><use href="#link"/></svg>邀请好友</button></div>
+    <div class="player">
+      <video playsinline controls preload="auto" hidden></video>
+      <div id="start" hidden>
+        <button class="primary" id="choose"><svg><use href="#folder"/></svg>选择本地视频</button>
+        <label class="syncOption"><input type="checkbox" id="syncOnly">大家已有同一文件，仅同步进度</label>
+        <button id="openURL"><svg><use href="#link"/></svg>使用视频直链</button>
+      </div>
+      <input id="file" type="file" accept=".mp4,.webm,video/mp4,video/webm" hidden>
+      <div id="match" hidden><p>本场仅同步进度，请选择同一份视频</p><button class="primary" id="matchFile">选择本机文件</button></div>
+      <div id="waiting" hidden><svg><use href="#screen"/></svg><p>等待放映人选择视频</p></div>
+    </div>
+    <div class="row toolbar">
+      <span id="role"></span>
+      <div class="actions">
+        <button id="retry" hidden>重新加载</button>
+        <div id="controls" hidden><button id="toggle">暂停</button><button id="stop">结束放映</button></div>
+      </div>
+    </div>
+    <div id="captionBar" hidden>
+      <select id="captions" aria-label="选择字幕"><option value="">关闭字幕</option></select>
+      <button id="addCaption" title="仅自己可见，文件不上传">本机字幕</button>
+      <button id="publishCaption" title="上传到信令服务器，供全房选择">共享字幕</button>
+      <input id="captionFile" type="file" multiple accept=".srt,.vtt" hidden>
+      <input id="sharedFile" type="file" multiple accept=".srt,.vtt" hidden>
+    </div>
+    <div id="stats"></div>
+  </div>
+  <aside class="panel">
+    <div class="tabs">
+      <button id="chatTab" aria-pressed="true"><svg><use href="#chatIcon"/></svg>聊天<span id="new" hidden></span></button>
+      <button id="userTab" aria-pressed="false"><svg><use href="#people"/></svg>成员 <span id="count"></span></button>
+    </div>
+    <section id="social">
+      <div id="messages" role="log" aria-label="房间聊天"><p>已进入放映厅，和大家打个招呼吧</p></div>
+      <form id="chat"><input id="message" placeholder="说点什么…" aria-label="聊天消息" maxlength="200" autocomplete="off" required><button class="primary" aria-label="发送"><svg><use href="#sendIcon"/></svg></button></form>
+    </section>
+    <section id="roster" hidden>
+      <div id="users"></div>
+      <label id="grant" hidden>允许拖动进度<select id="delegate"></select></label>
+    </section>
+  </aside>
+</div>
+</main>
+<dialog id="guide">
+  <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+  <h2>使用指南</h2>
+  <h3>01　创建或加入房间</h3>
+  <p>输入昵称创建放映厅，点击「邀请好友」分享链接。收到邀请的朋友可以直接打开链接，或粘贴房间码加入。</p>
+  <h3>02　选择视频</h3>
+  <p>放映人选择本地文件或 HTTPS 视频直链。多人观看推荐低码率的 H.264 + AAC MP4。P2P 需要 HTTPS 或 localhost 和可用的上行带宽，建议保持页面在前台。</p>
+  <p>如果大家已提前下载同一文件，勾选「仅同步进度」。各自在本机选择视频，放映人等大家准备好后开始播放。</p>
+  <h3>03　同步观看</h3>
+  <p>用「本机字幕」添加个人 SRT / VTT。放映人用「共享字幕」上传到信令服务器，每人按需选择或关闭。字幕在本场放映结束后清除。</p>
+  <p>放映人控制全场播放、暂停和进度，在成员列表可授权一位观众拖动进度。若浏览器拦截自动播放，请点播放器的播放键。放映人退出后，本次放映结束。</p>
+</dialog>
+<dialog id="options">
+  <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+  <h2>连接设置</h2>
+  <form id="preferences">
+    <label>信令服务器<input id="server" required placeholder="wss://example.org/ws"></label>
+    <p>默认连接当前站点。自建服务支持域名和 IPv6，例如 wss://[2001:db8::1]:8443/ws。只连接可信服务器。</p>
+    <label>P2P 视频上传限速<select id="uploadLimit">
+      <option value="0">不限速</option><option value="512">512 kbps</option><option value="768">768 kbps</option>
+      <option value="1000">1 Mbps</option><option value="2000">2 Mbps</option><option value="4000">4 Mbps</option>
+    </select></label>
+    <p>所有上传连接共用此额度。限速不会压缩视频，建议先降低片源码率，给转发留出余量。</p>
+    <label>ICE 服务器（可选）<textarea id="ice" rows="3" placeholder="留空使用服务端配置，输入 [] 只尝试直连"></textarea></label>
+    <p>填写 RTCIceServer JSON 数组，例如 [{"urls":"stun:stun.example.org:3478"}]。本项仅本次页面生效，不随邀请分享。</p>
+    <button type="button" id="resetServer">使用当前站点</button>
+    <button class="primary">保存设置</button>
+  </form>
+</dialog>
+<dialog id="network">
+  <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+  <h2>播放网络视频</h2>
+  <form id="remote">
+    <label>HTTPS 视频直链<input type="url" id="url" required pattern="https://.+" placeholder="https://example.org/video.mp4"></label>
+    <p>观众将直接访问该地址，请勿分享带有私密凭据的链接。</p>
+    <button class="primary">开始放映</button>
+  </form>
+</dialog>
+<dialog id="invite">
+  <form method="dialog"><button class="close" aria-label="关闭">×</button></form>
+  <h2>邀请好友</h2>
+  <label>邀请链接<input id="inviteURL" readonly></label>
+  <label>房间码<input id="roomCode" readonly></label>
+  <div class="actions"><button class="primary" id="copyURL">复制链接</button><button id="share" hidden>分享</button></div>
+</dialog>
+<p id="note" role="status"></p>
+<script type="module" src="/app.js"></script>
+</body></html>

@@ -1,5 +1,3 @@
-import { BLOCK } from './Swarm.js'
-
 export function fileURL(id, file) {
   const ext = file.name.split('.').pop().toLowerCase()
   if (!['mp4','webm'].includes(ext) || !file.size || file.size >= 1e15) throw Error('请选择 MP4 或 WebM 视频')
@@ -8,6 +6,7 @@ export function fileURL(id, file) {
 }
 
 export async function mountStream(engine, ext, signal) {
+  const BLOCK = engine.blockSize
   const sw = navigator.serviceWorker
   if (!sw) throw Error('观看本地共享需要 HTTPS 和 Service Worker')
   if (sw.controller && new URL(sw.controller.scriptURL).pathname !== '/swarm-worker.js')
@@ -24,7 +23,7 @@ export async function mountStream(engine, ext, signal) {
     if (type !== 'swarm-read' || key !== token || e.source !== sw.controller) return
     const i = Math.floor(pos / BLOCK)
     const pending = engine.read(i)
-    for (let j = i + 1; j <= i + 12 && j * BLOCK < engine.size; j++)
+    for (let j = i + 1; j <= i + 4 && j * BLOCK < engine.size; j++)
       engine.read(j, false).catch(() => {})
     try {
       const bytes = await pending
@@ -33,4 +32,16 @@ export async function mountStream(engine, ext, signal) {
     } catch { e.ports[0].postMessage(null) }
   }, {signal})
   return '/__swarm/' + token + '/' + engine.size + '.' + ext
+}
+
+// Quick mismatch check for watch-along mode, not a full-file integrity proof.
+// Only the sample digest and size are shared, never the file contents.
+export async function sameFileURL(id, file) {
+  const [, , , size, ext] = fileURL(id, file).split(':')
+  const span = 65536
+  const last = Math.max(0, file.size - span)
+  const samples = new Blob([0, Math.floor(last / 2), last].map(p => file.slice(p, p + span)))
+  const hash = await crypto.subtle.digest('SHA-256', await samples.arrayBuffer())
+  const hex = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,'0')).join('')
+  return 'sync:' + id + ':' + hex + ':' + size + ':' + ext
 }

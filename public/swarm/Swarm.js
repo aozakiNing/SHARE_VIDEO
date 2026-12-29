@@ -1,12 +1,19 @@
 // No framework, room protocol or signalling transport dependencies.
+import { routes, upstream } from './tree.js'
+
 export const BLOCK = 128 * 1024
+export const TREE_BLOCK = 64 * 1024
 const FRAME = 12 * 1024
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   n => n.toString(16).padStart(2, '0')).join('')
 
 export class Swarm {
-  constructor({ id, source, size, file, config, signal }) {
-    Object.assign(this, { id, source, size, file, config, signal })
+  constructor({ id, source, size, file, config, signal, proof, uploadKbps = 0 }) {
+    Object.assign(this, { id, source, size, file, config, signal, proof })
+    this.blockSize = proof ? TREE_BLOCK : BLOCK
+    this.uploadKbps = uploadKbps
+    this.nextFrame = 0
+    this.proofs = new Map()
     this.links = new Map()
     this.earlyIce = new Map()
     this.cache = new Map()
@@ -17,7 +24,13 @@ export class Swarm {
   }
 
   update(ids) {
-    this.members = ids.filter(id => id !== this.id)
+    // Embedders without signed blocks keep the v1 mesh.
+    if (this.proof) this.route = routes(ids, this.source, this.id)
+    const next = this.route?.neighbors || ids.filter(id => id !== this.id)
+    const added = next.filter(id => !this.members.includes(id))
+    this.members = next
+    for (const id of this.earlyIce.keys()) if (!next.includes(id)) this.earlyIce.delete(id)
+    if (this.hello) for (const id of added) this.signal(id, 'hello')
     for (const id of this.links.keys()) if (!this.members.includes(id)) this.drop(id)
     this.tick()
   }
@@ -83,7 +96,7 @@ export class Swarm {
           if (e.candidate && this.links.get(id) === link) this.signal(id, 'ice', e.candidate.toJSON())
         }
         if (kind === 'hello') {
-          this.attach(link, pc.createDataChannel('swarm-v1'))
+          this.attach(link, pc.createDataChannel(this.proof ? 'swarm-v2' : 'swarm-v1'))
           await pc.setLocalDescription(await pc.createOffer())
           if (this.links.get(id) === link) this.signal(id, 'offer', pc.localDescription)
           return
@@ -109,11 +122,12 @@ export class Swarm {
   }
 
   attach(link, dc) {
-    if (link.dc || dc.label !== 'swarm-v1') return dc.close()
+    if (link.dc || dc.label !== (this.proof ? 'swarm-v2' : 'swarm-v1')) return dc.close()
     link.dc = dc
     dc.binaryType = 'arraybuffer'
     dc.onopen = () => {
       link.open = true
+      link.opened = Date.now()
       for (const index of this.cache.keys()) this.send(link, ['have', index])
       this.tick()
     }
@@ -124,7 +138,7 @@ export class Swarm {
       if (this.links.get(link.id) !== link) return
       try { this.receive(link, e.data) } catch { this.drop(link.id) }
     }
-    dc.bufferedAmountLowThreshold = BLOCK * 2
+    dc.bufferedAmountLowThreshold = this.blockSize * 2
     dc.onbufferedamountlow = () => this.flush(link)
   }
 
@@ -133,7 +147,7 @@ export class Swarm {
     try { link.dc.send(JSON.stringify(msg)) } catch { this.drop(link.id) }
   }
 
-  length(i) { return Math.min(BLOCK, this.size - i * BLOCK) }
+  length(i) { return Math.min(this.blockSize, this.size - i * this.blockSize) }
 
   receive(link, data) {
     if (typeof data !== 'string') {
@@ -144,6 +158,7 @@ export class Swarm {
       const offset = view.getUint32(4)
       if (offset !== job.used || data.byteLength <= 8 || offset + data.byteLength - 8 > job.bytes.length) return
       job.bytes.set(new Uint8Array(data, 8), offset)
+      job.progress = Date.now()
       job.used += data.byteLength - 8
       this.verify(i, job)
       return
@@ -155,11 +170,33 @@ export class Swarm {
       if (link.have.size > 512) link.have.delete(link.have.values().next().value)
       const job = this.pending.get(i)
       if (job) this.schedule(i, job)
+    } else if (type === 'via' && this.route?.n === 0 && this.route.siblings.includes(link.id)) {
+      // The assigned first-hop peer couldn't reach the host. Fetch directly
+      // for it, breaking any reciprocal wait for the same block.
+      if (upstream(this.route, i, this.id)[0] !== link.id || !this.links.get(this.source)?.open)
+        return this.send(link, ['miss', i])
+      this.relay(link, i)
+      const job = this.pending.get(i)
+      if (job && !job.checking && job.peer !== this.source) {
+        job.peer = null
+        job.failed = link.id
+        this.schedule(i, job)
+      }
+    } else if (type === 'pull' && this.route && !this.file) {
+      // Coalesce downstream demand even if this browser hasn't started
+      // playback. Never block a channel's queue waiting for another peer.
+      if (!this.route.parents.includes(link.id) && upstream(this.route, i, this.id)[0] !== link.id) {
+        this.relay(link, i)
+      } else this.send(link, ['miss', i])
     } else if (type === 'get' || type === 'hash') {
       if (link.queue.length >= 32 || (type === 'hash' && !this.file)) return
       link.queue.push([type, i])
       this.flush(link)
-    } else if (type === 'digest' && link.id === this.source) {
+    } else if (type === 'proof' && this.proof) {
+      const job = this.pending.get(i)
+      if (job?.peer === link.id && !job.checking && typeof value === 'string' && value.length === 88)
+        job.signature = value
+    } else if (type === 'digest' && !this.proof && link.id === this.source) {
       const job = this.pending.get(i)
       if (job) {
         job.hash = value
@@ -171,22 +208,43 @@ export class Swarm {
       if (job?.peer === link.id) {
         job.peer = null
         job.urgent = true
+        job.failed = link.id
         this.schedule(i, job)
       }
     }
+  }
+
+  async relay(link, i) {
+    const waiting = link.waiting ??= new Set()
+    if (waiting.has(i)) return
+    if (waiting.size >= 16) return this.send(link, ['miss', i])
+    waiting.add(i)
+    try {
+      await this.read(i, false)
+      if (this.links.get(link.id) === link && link.queue.length < 32) {
+        link.queue.push(['get', i])
+        this.flush(link)
+      } else this.send(link, ['miss', i])
+    } catch { this.send(link, ['miss', i]) }
+    finally { waiting.delete(i) }
   }
 
   async flush(link) {
     if (link.busy) return
     link.busy = true
     try {
-      while (link.queue.length && link.dc.bufferedAmount < BLOCK * 4 && link.dc.readyState === 'open') {
+      while (link.queue.length && link.dc.bufferedAmount < this.blockSize * 4 && link.dc.readyState === 'open') {
         const [type, i] = link.queue.shift()
-        const bytes = this.file ? new Uint8Array(await this.file.slice(i * BLOCK, (i + 1) * BLOCK).arrayBuffer()) : this.cache.get(i)
+        const bytes = this.file ? new Uint8Array(await this.file.slice(i * this.blockSize, (i + 1) * this.blockSize).arrayBuffer()) : this.cache.get(i)
         if (!bytes) { this.send(link, ['miss', i]); continue }
         if (type === 'hash') {
           this.send(link, ['digest', i, await digest(bytes)])
           continue
+        }
+        if (this.proof) {
+          const signature = this.file ? await this.proof.sign(i, bytes) : this.proofs.get(i)
+          if (this.closed) return
+          this.send(link, ['proof', i, signature])
         }
         for (let pos = 0; pos < bytes.length; pos += FRAME) {
           const part = bytes.subarray(pos, pos + FRAME)
@@ -195,6 +253,15 @@ export class Swarm {
           header.setUint32(0, i)
           header.setUint32(4, pos)
           packet.set(part, 8)
+          if (this.uploadKbps > 0) {
+            // Reserve a time slot from a single budget across all outgoing
+            // links. An idle tab cannot accumulate a burst of saved credit.
+            const now = performance.now()
+            const at = Math.max(this.nextFrame, now)
+            this.nextFrame = at + packet.byteLength * 8 / this.uploadKbps
+            if (at > now) await new Promise(resolve => setTimeout(resolve, at - now))
+            if (this.closed || this.links.get(link.id) !== link) return
+          }
           link.dc.send(packet)
         }
         this.stats.sent += bytes.length
@@ -204,12 +271,16 @@ export class Swarm {
   }
 
   async verify(i, job) {
-    if (job.checking || !job.hash || job.used !== job.bytes.length) return
+    if (job.checking || job.used !== job.bytes.length) return
+    if (!this.proof && !job.hash) return
     job.checking = true
-    const hash = await digest(job.bytes)
+    const valid = this.proof ? await this.proof.verify(i, job.bytes, job.signature)
+      : (await digest(job.bytes)) === job.hash
     if (this.pending.get(i) !== job) return
-    if (hash !== job.hash) {
+    if (!valid) {
       job.checking = false
+      job.failed = job.peer
+      job.used = 0
       job.peer = null
       job.sourceOnly = true
       this.schedule(i, job)
@@ -221,12 +292,47 @@ export class Swarm {
     this.stats.received += job.used
     if (job.peer !== this.source) this.stats.relayed += job.used
     this.cache.set(i, job.bytes)
-    if (this.cache.size > 384) this.cache.delete(this.cache.keys().next().value)
+    if (this.proof) this.proofs.set(i, job.signature)
+    if (this.cache.size > 384) {
+      const oldest = this.cache.keys().next().value
+      this.cache.delete(oldest)
+      this.proofs.delete(oldest)
+    }
     for (const link of this.links.values()) this.send(link, ['have', i])
     job.resolve(job.bytes)
   }
 
+  scheduleTree(i, job) {
+    if (job.checking) return
+    if (job.used === job.bytes.length) return this.verify(i, job)
+    const now = Date.now()
+    if (job.peer) {
+      if (now - job.progress < (job.used ? 6500 : 11000)) return
+      job.failed = job.peer
+      job.peer = null
+    }
+    const available = id => this.links.get(id)?.open
+    const paths = upstream(this.route, i, this.id).slice()
+    const seed = paths[0] === this.source
+    if (seed && this.route.siblings.length === 2) paths.push(this.route.siblings.find(id => id !== this.id))
+    const cached = this.members.find(id => available(id) && id !== job.failed && this.links.get(id).have.has(i))
+    // Allow the preferred connection to open before duplicating a pull.
+    if (!cached && !job.failed && !available(paths[0])) {
+      const fallback = this.links.get(paths[1])
+      if (now - job.start < 1800 || now - fallback?.opened < 500) return
+    }
+    const peer = cached || paths.find(id => available(id) && id !== job.failed) || paths.find(available)
+    if (!peer || (peer === job.failed && now - job.requested < 1000)) return
+    job.signature = null
+    job.peer = peer
+    job.used = 0
+    job.progress = job.requested = now
+    const request = cached || peer === this.source ? 'get' : seed ? 'via' : 'pull'
+    this.send(this.links.get(peer), [request, i])
+  }
+
   schedule(i, job) {
+    if (this.route) return this.scheduleTree(i, job)
     const origin = this.links.get(this.source)
     if (!origin?.open || job.checking) return
     const now = Date.now()
@@ -275,6 +381,7 @@ export class Swarm {
     }
     for (const job of this.pending.values()) job.reject(Error('Closed'))
     this.pending.clear()
+    this.proofs.clear()
     this.cache.clear()
     this.earlyIce.clear()
     this.file = null
