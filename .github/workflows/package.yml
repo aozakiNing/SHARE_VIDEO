@@ -1,0 +1,52 @@
+name: 自动打包
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: 检查代码并运行测试
+        run: |
+          go vet ./...
+          go test -race ./...
+          node --test tests/*.test.mjs
+      - name: 交叉编译并校验压缩包
+        run: |
+          bash scripts/package.sh
+          echo '### SHA-256' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Windows x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/SHARE_VIDEO-windows-amd64.zip
+          archive: false
+          if-no-files-found: error
+      - name: Linux x64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/SHARE_VIDEO-linux-amd64.zip
+          archive: false
+          if-no-files-found: error
+      - name: macOS Apple Silicon
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/SHARE_VIDEO-darwin-arm64.zip
+          archive: false
+          if-no-files-found: error

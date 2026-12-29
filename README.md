@@ -4,6 +4,8 @@
 
 ## 快速开始
 
+登录 GitHub，打开[自动打包](https://github.com/aozakiNing/SHARE_VIDEO/actions/workflows/package.yml)，选择 `main` 上最近一次成功的运行，在页面底部的 **Artifacts** 下载对应 ZIP 并解压。Windows 和 Linux 的 x64 版本选 `windows-amd64` 和 `linux-amd64`，Apple 芯片的 Mac 选 `darwin-arm64`。运行摘要里可核对 SHA-256。
+
 直接运行平台对应的程序，Windows 使用 `share-video.exe`，Linux / macOS 使用 `./share-video`。浏览器打开 <http://localhost:8092>，两个窗口可在本机试用。只有同一台机器可以访问 localhost 邀请。其他设备请使用下文的可达 HTTPS 地址打开页面并建房。
 
 源码编译使用 Go 1.25.11 或更高版本。在项目根目录执行
@@ -15,6 +17,8 @@ go build -o share-video .
 ```
 
 开发时可以运行 `go run . -web public` 随时读取本地前端。未指定 `-web` 时，修改页面后需重新编译。
+
+每次推送到 `main` 时，GitHub Actions 会先运行 Go 静态检查、竞态检测和前端测试，通过后再打包。也可在「自动打包」页面点击 **Run workflow** 手动触发。在 Linux 上安装 Go、zip、unzip 和 sha256sum 后，执行 `bash scripts/package.sh` 可在 `dist/` 生成同样的三个平台包和校验文件。
 
 ## 开场准备大厅
 
