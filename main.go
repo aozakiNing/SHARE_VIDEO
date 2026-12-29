@@ -28,33 +28,46 @@ var roomCapacity = flag.Int("max-members", 0, "optional per-room connection limi
 var iceServers = json.RawMessage(`[]`)
 
 type State struct {
-	Tracks     []*Subtitle `json:"tracks,omitempty"`
-	upload     *Subtitle
-	VerifyKey  string    `json:"verify_key,omitempty"`
-	URL        string    `json:"url"`
-	Title      string    `json:"title"`
-	Source     int       `json:"source_id"`
-	Controller int       `json:"controller_id"`
-	Offset     float64   `json:"offset_seconds"`
-	Started    time.Time `json:"started_at"`
-	Paused     bool      `json:"paused"`
+	Buffers         map[int]int `json:"buffers,omitempty"`
+	Countdown       int64       `json:"countdown,omitempty"`
+	Manual          bool        `json:"manual,omitempty"`
+	progressPending bool
+	Preparing       bool `json:"preparing,omitempty"`
+	abr             *adaptation
+	SeekID          int         `json:"seek_id,omitempty"`
+	SourceKbps      int         `json:"source_kbps,omitempty"`
+	Tracks          []*Subtitle `json:"tracks,omitempty"`
+	upload          *Subtitle
+	VerifyKey       string    `json:"verify_key,omitempty"`
+	URL             string    `json:"url"`
+	Title           string    `json:"title"`
+	Source          int       `json:"source_id"`
+	Controller      int       `json:"controller_id"`
+	Offset          float64   `json:"offset_seconds"`
+	Started         time.Time `json:"started_at"`
+	Paused          bool      `json:"paused"`
 }
 type Message struct {
-	Prebuffer bool            `json:"prebuffer"`
-	Track     int             `json:"track"`
-	Part      int             `json:"part"`
-	Final     bool            `json:"final"`
-	Data      string          `json:"data"`
-	Type      string          `json:"type"`
-	Event     string          `json:"event"`
-	URL       string          `json:"url"`
-	Title     string          `json:"title"`
-	Target    int             `json:"to_user_id"`
-	Offset    float64         `json:"offset_seconds"`
-	Kind      string          `json:"kind"`
-	Text      string          `json:"text"`
-	VerifyKey string          `json:"verify_key"`
-	Payload   json.RawMessage `json:"payload"`
+	Percent    int             `json:"percent"`
+	SeekID     int             `json:"seek_id,omitempty"`
+	Segment    int             `json:"segment"`
+	Level      int             `json:"level"`
+	SourceKbps int             `json:"source_kbps"`
+	Prebuffer  bool            `json:"prebuffer"`
+	Track      int             `json:"track"`
+	Part       int             `json:"part"`
+	Final      bool            `json:"final"`
+	Data       string          `json:"data"`
+	Type       string          `json:"type"`
+	Event      string          `json:"event"`
+	URL        string          `json:"url"`
+	Title      string          `json:"title"`
+	Target     int             `json:"to_user_id"`
+	Offset     float64         `json:"offset_seconds"`
+	Kind       string          `json:"kind"`
+	Text       string          `json:"text"`
+	VerifyKey  string          `json:"verify_key"`
+	Payload    json.RawMessage `json:"payload"`
 }
 type Peer struct {
 	ID        int    `json:"id"`
@@ -82,7 +95,7 @@ var upgrade = websocket.Upgrader{EnableCompression: true, CheckOrigin: func(r *h
 	u, err := url.Parse(o)
 	return o == "" || o == *allowed || (err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host == r.Host)
 }}
-var local = regexp.MustCompile("^p2p:([1-9][0-9]*):[a-f0-9]{32}:[1-9][0-9]{0,14}:(mp4|webm)$")
+var local = regexp.MustCompile("^p2p:([1-9][0-9]*):[a-f0-9]{32}:[1-9][0-9]{0,14}:(mp4|webm|svpack)$")
 
 var sameFile = regexp.MustCompile("^sync:([1-9][0-9]*):[a-f0-9]{64}:[1-9][0-9]{0,14}:(mp4|webm)$")
 
@@ -143,6 +156,8 @@ func (r *Room) handle(p *Peer, m Message) bool {
 	s := r.State
 	if p.Compact {
 		switch m.Type {
+		case "quality", "buffered", "countdown":
+			return r.adaptive(p, m)
 		case "subtitle":
 			return r.subtitle(p, m)
 		case "clock":
@@ -182,6 +197,10 @@ func (r *Room) handle(p *Peer, m Message) bool {
 		match := local.FindStringSubmatch(m.URL)
 		u, err := url.Parse(m.URL)
 		syncFile := sameFile.FindStringSubmatch(m.URL)
+		adaptive := match != nil && match[2] == "svpack"
+		if adaptive && (!p.Compact || m.SourceKbps < 0) {
+			return false
+		}
 		if match != nil {
 			if match[1] != strconv.Itoa(p.ID) {
 				return false
@@ -205,6 +224,14 @@ func (r *Room) handle(p *Peer, m Message) bool {
 			}
 		}
 		r.State = &State{URL: m.URL, Source: p.ID, Title: m.Title, Started: now, VerifyKey: m.VerifyKey, Paused: syncFile != nil || (match != nil && p.Compact && m.Prebuffer)}
+		if adaptive || (p.Compact && m.Prebuffer) {
+			r.State.Preparing = true
+			r.State.Buffers = map[int]int{}
+			r.State.Manual = syncFile != nil
+			r.State.abr = newAdaptation()
+			r.State.SourceKbps = m.SourceKbps
+			r.State.Paused = true
+		}
 	} else {
 		if s.URL != m.URL || (s.Source != p.ID && !(m.Event == "seek" && s.Controller == p.ID)) {
 			return false
@@ -219,6 +246,14 @@ func (r *Room) handle(p *Peer, m Message) bool {
 			if m.Offset < 0 || m.Offset > 604800 {
 				return false
 			}
+			s.SeekID++
+			s.Countdown = 0
+			if s.Preparing {
+				s.Buffers = map[int]int{}
+			}
+			if s.abr != nil {
+				s.abr = newAdaptation()
+			}
 			s.Offset = m.Offset
 			s.Started = now
 		case "pause":
@@ -228,6 +263,9 @@ func (r *Room) handle(p *Peer, m Message) bool {
 			}
 		case "play":
 			if s.Paused {
+				s.Preparing = false
+				s.Buffers = nil
+				s.Countdown = 0
 				s.Started = now
 				s.Paused = false
 			}
@@ -270,6 +308,7 @@ func socket(w http.ResponseWriter, req *http.Request) {
 	p.Slot = len(r.slots)
 	r.slots = append(r.slots, p)
 	r.Members[p.ID] = p
+	r.progress()
 	p.send(map[string]any{"type": "welcome", "id": p.ID, "room": key, "capacity": *roomCapacity, "ice_servers": iceServers})
 	r.publish(map[string]any{"type": "member", "joined": p}, p)
 	mu.Unlock()
@@ -299,6 +338,11 @@ func socket(w http.ResponseWriter, req *http.Request) {
 			}
 		} else if r.State != nil && r.State.Controller == p.ID {
 			r.State.Controller = 0
+		}
+		if r.State != nil && r.State.abr != nil {
+			delete(r.State.abr.votes, p.ID)
+			delete(r.State.Buffers, p.ID)
+			r.progress()
 		}
 		delta := map[string]any{"type": "member", "left": p.ID}
 		if moved != p {
@@ -357,7 +401,7 @@ func main() {
 	key := flag.String("tls-key", "", "TLS private key (PEM)")
 	ice := flag.String("ice", "", "path to public RTCIceServer JSON array (default: host candidates only)")
 	input := flag.String("prepare", "", "prepare local video using ffmpeg, then exit")
-	output := flag.String("output", "low-bandwidth.mp4", "new MP4 path for -prepare")
+	output := flag.String("output", "low-bandwidth.mp4", "new MP4 or adaptive .svpack path for -prepare")
 	rate := flag.Int("video-kbps", 360, "video bitrate for -prepare, excluding 64 kbps audio")
 	flag.Parse()
 	if *input != "" {

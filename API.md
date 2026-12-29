@@ -23,6 +23,13 @@ WebSocket 握手使用 GET /ws?name=Alice 或 GET /ws?name=Bob&room=32位房间�
 - 有序可靠的数据通道标签为 swarm-v2，每块 65536 字节，每个二进制帧格式同 v1。控制消息有 have、get、miss，pull 表示允许向上游请求尚未缓存的块，via 请求另一名首层节点代为从源获取。放映人签名输入是 UTF-8 编码的 `url + "/" + 块号 + "/"` 后接块字节。先发送 `["proof",块号,签名]`，再发送数据。签名为 Web Crypto ECDSA P-256 / SHA-256 的 64 字节结果，经标准 Base64 编码。观众验签通过才缓存和转发，原签名随块转发。信令服务仍是会话公钥的信任来源。
 - public/swarm/proof.js 的 createSigner(url) 返回带 publicKey 的签名器，将其作为 Screening 的 proof 参数。观众使用 createVerifier(url, state.verify_key)。update 的成员要包含 slot 和 v2。uploadKbps 为每个浏览器发送视频分块的总限速，0 表示不限，缓存至多 384 块（约 24 MiB）。Service Worker 顺序预读四块。
 
+### 准备大厅与自适应放映
+
+- 新版首次建播发送 prebuffer=true。服务端设 preparing=true、paused=true。准备期间每位用户按实际进度发送 `{"type":"buffered","url":"当前地址","seek_id":0,"percent":50}`，percent 为 0 到 100 的整数，seek_id 初始为 0，每次拖动递增。服务端按约 350 毫秒窗口合并广播 buffered，包含 buffers（成员 ID 对应百分比）、countdown（服务器毫秒时间戳，0 表示没有倒计时）和 manual。
+- 放映人发送 `{"type":"countdown","url":"当前地址","prebuffer":false}` 切换到手动开播，true 恢复自动。放映人就绪、至少有一名 v2 观众且至少九成 v2 观众就绪时自动倒计时三秒。放映人随时可用 play 提前开始。开始后准备状态和进度表清除。
+- 自适应放映 URL 使用 p2p 方案和 svpack 扩展名，首次播放附带 source_kbps，0 表示未限速。源端的 Web Crypto 签名和 WebRTC 分块与 MP4 相同。文件以四字节小端无符号整数表示后续 UTF-8 JSON 索引字节数，索引之后按档位依次存放全部初始化段，再逐档存放连续媒体段。索引包含 version=1、audio、durations（秒）及 levels，后者每项给出 kbps、init 字节数、sizes 分段字节数。详见 pack.go。
+- 请求下一段前观众发送 `{"type":"quality","url":"当前地址","segment":3,"level":1}`。段号与档位都从 0 开始。服务器用最近 18 秒的建议档位排序后取下标 floor(人数 / 10)，返回相同字段的 quality 消息。最近 32 个分段的选择会复用，跳播时重置。协调服务不接收视频数据。
+
 ### 服务端推送
 
 连接成功后先收到 welcome，再收到 room。不带 v=2 的旧客户端继续接收全量 room。未放映时 now_playing 为 null。

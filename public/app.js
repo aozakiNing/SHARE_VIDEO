@@ -1,3 +1,5 @@
+import { bufferedSeconds, readManifest } from './swarm/adaptive.js'
+import { setupLobby } from './loading.js'
 import { setupSubtitles } from './subtitles.js'
 import { Screening } from './swarm/Screening.js'
 import { createSigner, createVerifier } from './swarm/proof.js'
@@ -5,6 +7,7 @@ import { fileURL, sameFileURL } from './swarm/media.js'
 
 const $ = id => document.getElementById(id)
 const video = document.querySelector('video')
+const lobby = setupLobby(send, () => Date.now() + clockOffset)
 const captions = setupSubtitles(video, send, report)
 const params = new URLSearchParams(location.hash.slice(1))
 const defaultServer = location.origin.replace(/^http/, 'ws') + '/ws'
@@ -126,6 +129,7 @@ function disconnect() {
   screening?.close()
   screening = signer = file = state = room = owner = id = null
   users.clear()
+  lobby.update(null)
   captions.update(null, false)
   $('messages').replaceChildren()
   $('message').value = ''
@@ -190,6 +194,13 @@ function receive(msg) {
       state = msg.now_playing
       render()
       break
+    case 'buffered':
+      if (state?.preparing && state.url === msg.url && (state.seek_id || 0) === msg.seek_id) {
+        Object.assign(state,{buffers:msg.buffers,countdown:msg.countdown,manual:msg.manual})
+        lobby.update(state,users,id,video,!!file)
+      }
+      break
+    case 'quality':
     case 'watch-signal':
       screening?.receive(msg)
       break
@@ -217,12 +228,14 @@ function render() {
   const matching = state?.url.startsWith('sync:') && !file
   video.hidden = !state || matching
   captions.update(state, host)
+  lobby.update(state,users,id,video,!!file)
   $('match').hidden = !matching
   $('start').hidden = !host || !!state
   $('waiting').hidden = host || !!state
   $('controls').hidden = $('grant').hidden = !host || !state
   $('retry').hidden = !state || matching
-  $('toggle').textContent = state?.paused ? '播放' : '暂停'
+  $('toggle').textContent = state?.preparing ? '立即开播' : state?.paused ? '播放' : '暂停'
+  $('toggle').classList.toggle('primary',!!state?.preparing)
   $('title').textContent = state?.title || (state ? '正在放映' : '私人放映厅')
   $('role').textContent = !state ? (host ? '你是放映人 · 选择视频即可开场' : '你是观众') :
     host ? '放映人 · 控制全场播放' : state.controller_id === id ? '已授权 · 可拖动进度' : '观众 · 跟随放映进度'
@@ -241,7 +254,7 @@ function render() {
       screening = new Screening({video, id, file, send, report, url:state.url,
         now: () => Date.now() + clockOffset,
         proof: state.verify_key ? (host ? signer : createVerifier(state.url, state.verify_key)) : null,
-        uploadKbps: Number($('uploadLimit').value), config:{iceServers}})
+        uploadKbps: Number($('uploadLimit').value), sourceKbps:state.source_kbps, config:{iceServers}})
     } catch (err) { report(err.message) }
   }
   screening?.update(state, members)
@@ -317,20 +330,23 @@ $('file').onchange = async e => {
     if (state || id !== owner) return
     const sync = $('syncOnly').checked
     const url = sync ? await sameFileURL(id, selected) : fileURL(id, selected)
+    if (url.endsWith(':svpack')) {
+      await readManifest({file:selected,size:selected.size},new AbortController().signal)
+      if (!window.MediaSource && !window.ManagedMediaSource) throw Error('此浏览器不支持分段播放')
+    }
     const session = sync ? null : await createSigner(url)
     if (ws !== connection || !room || state) return
     signer = session
     file = selected
-    const prebuffer = !sync && Number($('uploadLimit').value) > 0
-    send({type:'video',event:'play',url,title:file.name,verify_key:signer?.publicKey,prebuffer})
-    if (prebuffer) report('已开启上传限速，建议等待观众缓冲后再点击播放')
+    send({type:'video',event:'play',url,title:file.name,verify_key:signer?.publicKey,
+      prebuffer:true,source_kbps:Number($('uploadLimit').value)})
   } catch (err) { report(err.message) }
 }
 $('openURL').onclick = () => $('network').showModal()
 $('remote').onsubmit = e => {
   e.preventDefault()
   file = null
-  send({type:'video',event:'play',url:$('url').value,title:'网络视频'})
+  send({type:'video',event:'play',url:$('url').value,title:'网络视频',prebuffer:true})
   $('network').close()
 }
 $('delegate').onchange = e => screening?.command('grant',{to_user_id:Number(e.target.value)})
@@ -357,7 +373,7 @@ $('copyURL').onclick = async () => {
 }
 $('retry').onclick = () => {
   report('')
-  if (video.src) video.load()
+  if (video.src && !screening?.adaptive) video.load()
   else {
     screening?.close()
     screening = null
@@ -373,11 +389,7 @@ document.addEventListener('visibilitychange', () => {
 setInterval(() => {
   const engine = screening?.engine
   const mb = n => (n/1048576).toFixed(1)
-  let buffered = 0
-  for (let i = 0; i < video.buffered.length; i++) {
-    if (video.buffered.start(i) <= video.currentTime && video.currentTime < video.buffered.end(i))
-      buffered = video.buffered.end(i) - video.currentTime
-  }
+  const buffered = bufferedSeconds(video)
   if (!state) return
   if (engine && !file && !engine.stats.received && ![...engine.links.values()].some(link => link.open)) {
     $('stats').textContent = '正在连接 P2P 节点… 若长时间无响应，请检查 ICE 配置，或请放映人改用同片同步或直链。'
@@ -387,7 +399,23 @@ setInterval(() => {
     $('stats').textContent = '仅同步进度 · 视频留在本机' + (file ? ' · 已就绪' : ' · 等待选择文件')
     return
   }
-  $('stats').textContent = engine ? 'P2P' + (engine.uploadKbps ? ' · 上传限速 ' + engine.uploadKbps + ' kbps' : '') + ' · 已连接 ' + [...engine.links.values()].filter(l=>l.open).length +
-    ' 个节点 · 上传 ' + mb(engine.stats.sent) + ' MiB · 接收 ' + mb(engine.stats.received) +
-    ' MiB · 来自观众 ' + mb(engine.stats.relayed) + ' MiB' + (file ? '' : ' · 已缓冲 ' + Math.floor(buffered) + ' 秒') : '网络直链 · 各端独立加载'
+  const parts = []
+  if (engine) {
+    const quality = screening.adaptive
+    if (quality?.kbps) {
+      parts.push((file ? '本机预览 ' : '自动画质 ') + quality.kbps + ' kbps')
+      if (quality.quality.speed > 0) parts.push('估算下载 ' + Math.round(quality.quality.speed) + ' kbps')
+    }
+    if (engine.uploadKbps) parts.push('上传限速 ' + engine.uploadKbps + ' kbps')
+    parts.push('P2P ' + [...engine.links.values()].filter(l=>l.open).length + ' 个节点',
+      '上传 ' + mb(engine.stats.sent) + ' MiB')
+    if (!file) parts.push('接收 ' + mb(engine.stats.received) + ' MiB', '来自观众 ' + mb(engine.stats.relayed) + ' MiB')
+  } else parts.push('网络直链')
+  if (!file && screening) {
+    parts.push('已缓冲 ' + Math.floor(buffered) + ' 秒')
+    let time = screening.stallSeconds
+    if (screening.stallStart) time += (performance.now()-screening.stallStart)/1000
+    if (!state.preparing) parts.push('卡顿 ' + screening.stalls + ' 次 / ' + time.toFixed(1) + ' 秒')
+  }
+  $('stats').textContent = parts.join(' · ')
 }, 1000)

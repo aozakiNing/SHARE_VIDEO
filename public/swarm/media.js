@@ -1,6 +1,6 @@
 export function fileURL(id, file) {
   const ext = file.name.split('.').pop().toLowerCase()
-  if (!['mp4','webm'].includes(ext) || !file.size || file.size >= 1e15) throw Error('请选择 MP4 或 WebM 视频')
+  if (!['mp4','webm','svpack'].includes(ext) || !file.size || file.size >= 1e15) throw Error('请选择 MP4、WebM 或 SVPACK 视频')
   if (!globalThis.isSecureContext) throw Error('请使用 HTTPS 或 localhost')
   return 'p2p:' + id + ':' + crypto.randomUUID().replaceAll('-', '') + ':' + file.size + ':' + ext
 }
@@ -37,6 +37,7 @@ export async function mountStream(engine, ext, signal) {
 // Quick mismatch check for watch-along mode, not a full-file integrity proof.
 // Only the sample digest and size are shared, never the file contents.
 export async function sameFileURL(id, file) {
+  if (/\.svpack$/i.test(file.name)) throw Error('同片同步请使用普通 MP4 或 WebM')
   const [, , , size, ext] = fileURL(id, file).split(':')
   const span = 65536
   const last = Math.max(0, file.size - span)

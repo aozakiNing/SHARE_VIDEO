@@ -1,0 +1,55 @@
+.player.preparing{width:100%;container-type:inline-size;min-height:460px;border:1px solid #b6975c77}
+.player.preparing video{position:absolute;inset:0;pointer-events:none;opacity:0}
+#lobby{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:linear-gradient(180deg,#08132966,#16263d88 35%,#050c17ef),url(/dusk.svg) center/cover;
+  color:#ffedc4;font-variant-numeric:tabular-nums;isolation:isolate
+}
+#lobby:before{content:"";position:absolute;inset:9px;border-radius:10px;border:1px solid #e0cb8836;z-index:-1}
+.ornament,.total,#pages,#portraits{display:flex;align-items:center;justify-content:center}
+.ornament{color:#eac486;gap:10px;line-height:1}
+.ornament:before,.ornament:after{content:"";height:1px;width:72px;background:linear-gradient(90deg,transparent,#eac486)}
+.ornament:after{transform:rotate(180deg)}
+#lobbyTitle{font:700 clamp(23px,3.2cqw,36px)/1.6 "Songti SC","Noto Serif CJK SC",serif;letter-spacing:.16em;text-indent:.16em;text-shadow:0 1px 18px #ffbd6640}
+#loadingHint{font-size:14px;color:#d1dbed}
+#portraits{width:92%;gap:clamp(9px,1.8cqw,22px);margin:clamp(15px,2.4cqw,34px) 0}
+.portrait{
+  flex:1;min-width:0;max-width:clamp(128px,18cqw,205px);padding:4px 4px 10px;position:relative;
+  display:flex;flex-direction:column;align-items:center;gap:5px;background:linear-gradient(#182941,#060d1b);
+  border:1px solid #bda16b;border-radius:9px;box-shadow:0 8px 24px #01071c88,inset 0 0 0 2px #061329;
+}
+.portrait svg{width:100%;height:auto;max-height:clamp(126px,20cqw,210px);fill:#071123;stroke:none;border-radius:6px}
+.portrait span{
+  margin-top:-14px;z-index:1;font-size:11px;color:#ffdfa1;letter-spacing:.05em;
+  border:1px solid #c9a669a6;border-radius:4px;padding:1px 8px;background:#11182c
+}
+.portrait strong{
+  max-width:96%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:#f5f6ff;font:600 clamp(14px,1.85cqw,18px)/1.5 system-ui
+}
+.portrait small{color:#ffdd98;letter-spacing:.04em;font-weight:600;font-size:13px}
+#lobby progress{display:block;height:4px;width:82%;border-radius:4px;background:#263447;appearance:none;border:none;overflow:hidden}
+#lobby progress::-webkit-progress-bar{background:#263447}
+#lobby progress::-webkit-progress-value{background:linear-gradient(90deg,#d79e52,#ffedb3);transition:width .3s}
+#lobby progress::-moz-progress-bar{background:#ffe3a2}
+#lobby .ready progress::-webkit-progress-value{background:#7ce5d2}
+.portrait.ready{border-color:#86daca;box-shadow:0 8px 20px #040c1d80,0 0 14px #57cfcc3b}
+.portrait.ready small{color:#92ead8}
+#pages{gap:10px;margin:-9px 0 9px;font-size:13px}
+#pages button{height:30px;width:40px;border-radius:6px;font-size:21px;padding:0}
+#pages button:disabled{cursor:default;opacity:.4}
+.total{width:min(80%,520px);gap:14px;white-space:nowrap;font-size:14px}
+.total progress{flex:1;min-width:0}
+#groupPercent{width:3.1em;text-align:right}
+#advance{display:flex;align-items:center;gap:8px;color:#d1d9ea;cursor:pointer}
+#automatic{width:18px;height:18px;margin:0;accent-color:#ff756a}
+@container (max-width:690px){
+  .portrait svg{max-height:130px}
+  #portraits{gap:9px;width:89%}
+  .portrait{max-width:130px}
+  #loadingHint,.total{font-size:13px}
+}
+@media(max-width:820px){
+  .player.preparing{min-height:445px}
+  #advance{font-size:13px}
+}

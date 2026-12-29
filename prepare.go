@@ -11,6 +11,9 @@ import (
 
 // Optional offline preparation. Never invoked by a network request.
 func prepare(input, output string, kbps int) error {
+	if strings.EqualFold(filepath.Ext(output), ".svpack") {
+		return makePack(input, output)
+	}
 	if kbps < 128 || kbps > 4000 || !strings.EqualFold(filepath.Ext(output), ".mp4") {
 		return fmt.Errorf("use -output video.mp4 and -video-kbps between 128 and 4000")
 	}

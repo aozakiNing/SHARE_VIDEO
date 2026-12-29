@@ -1,8 +1,9 @@
+import { Adaptive, bufferedSeconds } from './adaptive.js'
 import { Swarm } from './Swarm.js'
 import { mountStream } from './media.js'
 
 export class Screening {
-  constructor({ video, id, send, config, report, file, url, now = Date.now, proof, uploadKbps }) {
+  constructor({ video, id, send, config, report, file, url, now = Date.now, proof, uploadKbps, sourceKbps }) {
     Object.assign(this, { video, id, send, report, url, now })
     this.events = new AbortController()
     const {signal} = this.events
@@ -10,6 +11,23 @@ export class Screening {
     const local = url.startsWith('p2p:')
     if (local && this.source === id && !file) throw Error('请在发起放映的窗口控制视频')
     const on = (event, fn) => video.addEventListener(event, fn, {signal})
+    this.stalls = 0
+    this.stallSeconds = 0
+    const finishStall = () => {
+      if (this.stallStart) {
+        this.stallSeconds += (performance.now()-this.stallStart)/1000
+        this.stallStart = null
+      }
+    }
+    on('waiting', () => {
+      if (this.started && !video.paused && !video.seeking && !this.stallStart) {
+        this.stalls++
+        this.stallStart = performance.now()
+      }
+    })
+    on('playing', () => { finishStall(); this.started = true })
+    on('seeking',finishStall)
+    on('pause',finishStall)
     on('loadedmetadata', () => this.sync(true))
     on('error', () => report('视频加载失败，请检查格式或节点连接，点击重试'))
     on('seeked', () => {
@@ -36,7 +54,10 @@ export class Screening {
         proof, uploadKbps,
         signal: (to_user_id, kind, payload) => send({type:'watch-signal', url, to_user_id, kind, payload})
       })
-      if (file) {
+      if (ext === 'svpack') {
+        this.adaptive = new Adaptive(this,sourceKbps)
+        this.adaptive.start().catch(err => this.adaptive.fail(err))
+      } else if (file) {
         this.objectURL = URL.createObjectURL(file)
         video.src = this.objectURL
       } else {
@@ -48,7 +69,7 @@ export class Screening {
       this.objectURL = URL.createObjectURL(file)
       video.src = this.objectURL
     } else video.src = url
-    this.timer = setInterval(() => this.sync(false), 3000)
+    this.timer = setInterval(() => this.sync(false), 1000)
   }
 
   command(event, fields) {
@@ -63,9 +84,12 @@ export class Screening {
     this.canSeek = this.id === state.source_id || this.id === state.controller_id
     this.auto = auto
     if (this.state !== state || this.lastAuto !== auto) {
+      const old = this.state
       this.lastAuto = auto
       this.state = state
-      this.sync(true)
+      if (!old || old.seek_id !== state.seek_id || old.paused !== state.paused ||
+          old.started_at !== state.started_at || old.offset_seconds !== state.offset_seconds || state.event === 'seek')
+        this.sync(true)
     }
   }
 
@@ -73,7 +97,16 @@ export class Screening {
     const v = this.video, s = this.state
     if (!s || !v.readyState || (!force && (!this.auto || v.seeking || v.paused))) return
     const position = (s.offset_seconds || 0) + (s.paused ? 0 : (this.now() - Date.parse(s.started_at)) / 1000)
-    if ((this.auto || !this.canSeek || s.event === "seek") && Math.abs(v.currentTime - position) > (force ? 0.35 : 2)) {
+    const drift = position - v.currentTime
+    const ahead = bufferedSeconds(v)
+    // Don't repeatedly seek past a slow downloader's buffered range.
+    // Explicit room commands and initial alignment still take precedence.
+    const jump = force ? Math.abs(drift)>0.35 : Math.abs(drift)>2 && (drift<0 || ahead>drift+2)
+    let speed = 1
+    if (!jump && !s.paused && ahead > 3 && Math.abs(drift)>0.3)
+      speed = drift>0 ? 1.04 : 0.96
+    if (v.playbackRate !== speed) v.playbackRate = speed
+    if ((this.auto || !this.canSeek || s.event === "seek") && jump) {
       const target = Math.max(0, Math.min(position, v.duration))
       if (Number.isFinite(target) && target !== v.currentTime) {
         this.correcting = target
@@ -88,6 +121,7 @@ export class Screening {
 
   receive(msg) {
     if (msg.url !== this.url) return
+    if (msg.type === 'quality') return this.adaptive?.receive(msg)
     this.engine?.accept(msg.from_user_id, msg.kind, msg.payload)
   }
 
@@ -96,6 +130,8 @@ export class Screening {
     this.events.abort()
     this.engine?.close()
     this.video.pause()
+    this.video.playbackRate = 1
+    this.video.disableRemotePlayback = false
     this.video.removeAttribute('src')
     this.video.load()
     if (this.objectURL) URL.revokeObjectURL(this.objectURL)

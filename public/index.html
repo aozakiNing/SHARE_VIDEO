@@ -7,6 +7,7 @@
 <title>同幕 · 私人放映厅</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/loading.css">
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -61,16 +62,25 @@
     <div class="row"><h2 id="title"></h2><button id="copy"><svg><use href="#link"/></svg>邀请好友</button></div>
     <div class="player">
       <video playsinline controls preload="auto" hidden></video>
+      <section id="lobby" hidden aria-label="放映准备">
+        <div class="ornament">✦</div>
+        <h2 id="lobbyTitle" aria-live="polite"></h2>
+        <p id="loadingHint"></p>
+        <div id="portraits"></div>
+        <div id="pages" hidden><button id="prev" aria-label="上一组">‹</button><span id="pageNumber"></span><button id="next" aria-label="下一组">›</button></div>
+        <div class="total"><span id="readyCount"></span><progress id="groupProgress" max="100" value="0"></progress><span id="groupPercent"></span></div>
+      </section>
       <div id="start" hidden>
         <button class="primary" id="choose"><svg><use href="#folder"/></svg>选择本地视频</button>
         <label class="syncOption"><input type="checkbox" id="syncOnly">大家已有同一文件，仅同步进度</label>
         <button id="openURL"><svg><use href="#link"/></svg>使用视频直链</button>
       </div>
-      <input id="file" type="file" accept=".mp4,.webm,video/mp4,video/webm" hidden>
+      <input id="file" type="file" accept=".mp4,.webm,.svpack,video/mp4,video/webm" hidden>
       <div id="match" hidden><p>本场仅同步进度，请选择同一份视频</p><button class="primary" id="matchFile">选择本机文件</button></div>
       <div id="waiting" hidden><svg><use href="#screen"/></svg><p>等待放映人选择视频</p></div>
     </div>
     <div class="row toolbar">
+      <label id="advance" hidden><input type="checkbox" id="automatic">九成观众就绪后自动开播</label>
       <span id="role"></span>
       <div class="actions">
         <button id="retry" hidden>重新加载</button>
@@ -110,7 +120,9 @@
   <h3>02　选择视频</h3>
   <p>放映人选择本地文件或 HTTPS 视频直链。多人观看推荐低码率的 H.264 + AAC MP4。P2P 需要 HTTPS 或 localhost 和可用的上行带宽，建议保持页面在前台。</p>
   <p>如果大家已提前下载同一文件，勾选「仅同步进度」。各自在本机选择视频，放映人等大家准备好后开始播放。</p>
+  <p>弱网可提前用 <code>share-video -prepare 原片.mp4 -output 影片.svpack</code> 生成自适应视频包，再选择该文件。需要 FFmpeg 和 ffprobe。普通文件保留原码率。</p>
   <h3>03　同步观看</h3>
+  <p>准备大厅显示实际缓冲进度。每位观众预缓冲约 8 秒即就绪，达到九成后倒计时 3 秒开场。放映人可取消自动开播或立即开始。</p>
   <p>用「本机字幕」添加个人 SRT / VTT。放映人用「共享字幕」上传到信令服务器，每人按需选择或关闭。字幕在本场放映结束后清除。</p>
   <p>放映人控制全场播放、暂停和进度，在成员列表可授权一位观众拖动进度。若浏览器拦截自动播放，请点播放器的播放键。放映人退出后，本次放映结束。</p>
 </dialog>
